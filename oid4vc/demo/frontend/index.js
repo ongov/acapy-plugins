@@ -108,17 +108,20 @@ const KEYCLOAK_REFRESH_TOKEN_LIFESPAN = process.env.KEYCLOAK_REFRESH_TOKEN_LIFES
 const iaca_certificate_pem = "-----BEGIN CERTIFICATE-----\nMIICUjCCAfegAwIBAgIUPWJxcwfa2kbGLuNSXoLcy5N0UMswCgYIKoZIzj0EAwIw\nWDELMAkGA1UEBhMCQ0ExGzAZBgNVBAoMEkFDQS1QeSBPSUQ0VkMgRGVtbzEsMCoG\nA1UEAwwjQUNBLVB5IE9JRDRWQyBEZW1vIElBQ0EgKFRFU1QgT05MWSkwHhcNMjYx\nMjA1MDI1NzM4WhcNMzYxMjAyMDI1NzM4WjBYMQswCQYDVQQGEwJDQTEbMBkGA1UE\nCgwSQUNBLVB5IE9JRDRWQyBEZW1vMSwwKgYDVQQDDCNBQ0EtUHkgT0lENFZDIERl\nbW8gSUFDQSAoVEVTVCBPTkxZKTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABOFy\nNmYM9S4zFTHxfzw/R70n3rr9KPaFyOu4L8dsGR5k0W1iMUW/gR3HMc8tqwbS/uuA\nhgX2Z5l1VpMkQagYy6WjgZ4wgZswEgYDVR0TAQH/BAgwBgEB/wIBADAOBgNVHQ8B\nAf8EBAMCAQYwHQYDVR0OBBYEFHSLhLm2GV+CvfWx82pwJeJ/TIq+MCUGA1UdEgQe\nMByGGmh0dHBzOi8vaXNzdWVyLmV4YW1wbGUuY29tMC8GA1UdHwQoMCYwJKAioCCG\nHmh0dHBzOi8vaXNzdWVyLmV4YW1wbGUuY29tL2NybDAKBggqhkjOPQQDAgNJADBG\nAiEAooiTTYt6GXI90Hbjj++16YBUebS+fbYv8+AusvYHKYgCIQC82rLyaBFajUBs\nFh1dqCmRKb9DPu4JdSCilZFcJHVLbg==\n-----END CERTIFICATE-----\n";
 const iaca_private_key_pem = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrcBksF+DilZREPWa\nubBgDuHj/+eoofBLQAYiHyf702yhRANCAAThcjZmDPUuMxUx8X88P0e9J966/Sj2\nhcjruC/HbBkeZNFtYjFFv4EdxzHPLasG0v7rgIYF9meZdVaTJEGoGMul\n-----END PRIVATE KEY-----\n";
 let jwtVcSupportedCredCreated = false;
-let sdJwtSupportedCredCreated = false;
 let mdocSupportedCredCreated = false;
-let sdJwtStatusListCreated = false;
 let jwtStatusListCreated = false;
 let jwtVcSupportedCredID = "";
-let sdJwtSupportedCredID = "";
 let mdocSupportedCredID = "";
 let jwtStatusListID = "";
-let sdJwtStatusListID = "";
-// refresh_id of the last SD-JWT exchange, to pre-fill the refresh form
-let lastSdJwtRefreshId = "";
+
+// SD-JWT is offered twice, as separate supported credentials, because status list
+// entries are assigned per supported credential: once signed by the issuer DID
+// (kid header) and once by a certified wallet key (x5c header).
+// lastRefreshId is the refresh_id of the variant's last exchange, to pre-fill the refresh form.
+const sdJwtVariants = {
+  "sdjwt": { signer: "did", configId: "IDCard", supportedCredID: "", statusListID: "", lastRefreshId: "" },
+  "sdjwt-multikey": { signer: "multikey", configId: "IDCardMultikey", supportedCredID: "", statusListID: "", lastRefreshId: "" },
+};
 
 const escapeHtml = (text) =>
   String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -357,6 +360,13 @@ async function issue_jwt_credential(req, res) {
 
 // Begin Issue SD-JWT Credential Flow
 async function issue_sdjwt_credential(req, res) {
+  const variant = sdJwtVariants[req.body["credential-type"]];
+  const useMultikey = variant.signer === "multikey";
+  if (useMultikey ? !sdJwtMultikey : !issuerDID) {
+    const message = `SD-JWT signing ${useMultikey ? "key" : "DID"} is not available. Check the demo-app startup logs.`;
+    events.emit(`issuance-${req.body.registrationId}`, {type: "message", message});
+    return res.status(503).send(message);
+  }
   res.status(200).send("");
   events.emit(`issuance-${req.body.registrationId}`, {type: "message", message: "Received credential data from user."});
 
@@ -392,7 +402,7 @@ async function issue_sdjwt_credential(req, res) {
     headers: commonHeaders,
     body: JSON.stringify({
       format: "dc+sd-jwt",
-      id: "IDCard",
+      id: variant.configId,
       proof_types_supported: {
         jwt: {
           proof_signing_alg_values_supported: [
@@ -401,7 +411,7 @@ async function issue_sdjwt_credential(req, res) {
         }
       },
       cryptographic_binding_methods_supported: ["jwk"],
-      credential_signing_alg_values_supported: ["ES256K"],
+      credential_signing_alg_values_supported: ["ES256"],
       vct: "ExampleIDCard",
       sd_list: [
           "/given_name",
@@ -509,7 +519,7 @@ async function issue_sdjwt_credential(req, res) {
     }),
   };
 
-  if (!sdJwtSupportedCredCreated){
+  if (!variant.supportedCredID){
 
     events.emit(`issuance-${req.body.registrationId}`, {type: "message", message: `Posting Create Credential Request to: ${createCredentialSupportedUrl}`});
     events.emit(`issuance-${req.body.registrationId}`, {type: "debug-message", message: "Request options", data: createCredentialSupportedOptions});
@@ -517,21 +527,27 @@ async function issue_sdjwt_credential(req, res) {
       createCredentialSupportedUrl,
       createCredentialSupportedOptions
     );
-    sdJwtSupportedCredID = supportedCredentialData.supported_cred_id;
-    sdJwtSupportedCredCreated = true;
+    variant.supportedCredID = supportedCredentialData.supported_cred_id;
   }
 
-  logger.info(sdJwtSupportedCredID);
+  logger.info(variant.supportedCredID);
 
+  const exchangeSigner = useMultikey
+    ? { issuer_id: sdJwtIssuerId(), signing_multikey: sdJwtMultikey }
+    : { did: issuerDID, verification_method: issuerDID + "#0" };
+  const statusListSigner = useMultikey
+    ? { ...exchangeSigner, certificate_purpose: "sd_jwt_vc_issuer" }
+    : { issuer_did: issuerDID, verification_method: issuerDID + "#0" };
   // Create IETF Token status list Configuration
   const statusListCreateUrl = `${API_BASE_URL}/status-list/defs`;
   const statusListCreateOptions = {
     method: "POST",
     headers: commonHeaders,
     body: JSON.stringify({
-      issuer_did: issuerDID,
+      ...statusListSigner,
       list_size: 131072,
       list_type: "ietf",
+      token_format: "jwt",
       shard_size: 131072,
       status_message: [
         {
@@ -545,27 +561,30 @@ async function issue_sdjwt_credential(req, res) {
     ],
     status_purpose: "revocation",
     status_size: 1,
-    supported_cred_id: sdJwtSupportedCredID,
-    verification_method: issuerDID+"#0"
+    supported_cred_id: variant.supportedCredID,
     })
   };
 
-  if (!sdJwtStatusListCreated){
+  if (!variant.statusListID){
     events.emit(`issuance-${req.body.registrationId}`, {type: "message", message: `Posting Create Status List Request to: ${statusListCreateUrl}`});
     events.emit(`issuance-${req.body.registrationId}`, {type: "debug-message", message: "Request options", data: statusListCreateOptions});
-    const statusListResponse = await fetchApiData(statusListCreateUrl, statusListCreateOptions);
-    sdJwtStatusListID = statusListResponse.id;
-    events.emit(`issuance-${req.body.registrationId}`, {type: "message", message: `Created Status List ID: ${sdJwtStatusListID}`});
-    sdJwtStatusListCreated = true;
+    const response = await fetch(statusListCreateUrl, statusListCreateOptions);
+    if (!response.ok) {
+      const detail = await response.text();
+      logger.error(`SD-JWT status list creation failed (${response.status}): ${detail}`);
+      events.emit(`issuance-${req.body.registrationId}`, {type: "message", message: `<b>Status list creation failed</b> (${response.status}): ${escapeHtml(detail)}`});
+      return;
+    }
+    ({ id: variant.statusListID } = await response.json());
+    events.emit(`issuance-${req.body.registrationId}`, {type: "message", message: `Created Status List ID: ${variant.statusListID}`});
   };
 
   const isRefresh = req.body['is-refresh'] === 'on';
   const refreshId = (req.body['refresh-id'] || "").trim();
 
   const exchangeCreateOptions = {
-    did: issuerDID,
-    verification_method: issuerDID+"#0",
-    supported_cred_id: sdJwtSupportedCredID,
+    ...exchangeSigner,
+    supported_cred_id: variant.supportedCredID,
     credential_subject: {
       given_name: firstName,
       family_name: lastName,
@@ -607,7 +626,7 @@ async function issue_sdjwt_credential(req, res) {
     events.emit(`issuance-${req.body.registrationId}`, {type: "debug-message", message: "Request options", data: exchangeCreateOptions});
     const exchangeResponse = await axios.post(exchangeCreateUrl, exchangeCreateOptions);
     exchangeId = exchangeResponse.data.exchange_id;
-    lastSdJwtRefreshId = exchangeResponse.data.refresh_id || lastSdJwtRefreshId;
+    variant.lastRefreshId = exchangeResponse.data.refresh_id || variant.lastRefreshId;
   }
   events.emit(`issuance-${req.body.registrationId}`, {type: "message", message: `Received Credential Exchange ID: ${exchangeId}`});
 
@@ -645,7 +664,7 @@ async function issue_sdjwt_credential(req, res) {
 
     events.emit(`issuance-${req.body.registrationId}`, {type: "message", message: `Sending offer to user: ${qrcode}`});
     events.emit(`issuance-${req.body.registrationId}`, {type: "qrcode", credentialOffer, exchangeId, qrcode});
-    exchangeCache.set(exchangeId, { exchangeId, credentialOffer, issuerDID, sdJwtSupportedCredID, registrationId: req.body.registrationId });
+    exchangeCache.set(exchangeId, { exchangeId, credentialOffer, sdJwtSupportedCredID: variant.supportedCredID, registrationId: req.body.registrationId });
 
     // Polling for the credential is an option at this stage, but we opt to just listen for the appropriate webhook instead
     events.emit(`issuance-${req.body.registrationId}`, {type: "message", message: "Begin listening for credential to be issued."});
@@ -1659,7 +1678,7 @@ async function initializeIssuerMetadata() {
   }
 }
 
-// Create Signing DID. Note that this DID is used to sign both the credential and status list (required by IETF token status list spec)
+// The JWT VC, the DID-signed SD-JWT, and their status lists share this DID.
 let issuerDID = null;
 async function initializeSigningDid() {
   try {
@@ -1687,11 +1706,9 @@ async function initializeSigningDid() {
   }
 }
 
-// Sign a document signer certificate for the CSR with the test IACA. Same extensions
-// as the ISO/IEC 18013-5 Annex B document signer profile.
 const execFileAsync = promisify(execFile);
-async function issueDocumentSigner(csrPem) {
-  const dir = await mkdtemp(path.join(tmpdir(), "mdoc-ds-"));
+async function issueDemoCertificate(csrPem, extensions, days) {
+  const dir = await mkdtemp(path.join(tmpdir(), "demo-signer-"));
   try {
     const file = (name) => path.join(dir, name);
     await writeFile(file("iaca.pem"), iaca_certificate_pem);
@@ -1701,11 +1718,9 @@ async function issueDocumentSigner(csrPem) {
       file("ds.ext"),
       [
         "keyUsage = critical, digitalSignature",
-        "extendedKeyUsage = critical, 1.0.18013.5.1.2",
         "subjectKeyIdentifier = hash",
         "authorityKeyIdentifier = keyid",
-        "issuerAltName = URI:https://issuer.example.com",
-        "crlDistributionPoints = URI:https://issuer.example.com/crl",
+        ...extensions,
         "",
       ].join("\n")
     );
@@ -1713,7 +1728,7 @@ async function issueDocumentSigner(csrPem) {
       "x509", "-req", "-in", file("ds.csr"),
       "-CA", file("iaca.pem"), "-CAkey", file("iaca.key"),
       "-set_serial", "0x" + randomBytes(16).toString("hex"),
-      "-days", "365", "-sha256", "-extfile", file("ds.ext"),
+      "-days", String(days), "-sha256", "-extfile", file("ds.ext"),
       "-out", file("ds.pem"),
     ]);
     return await readFile(file("ds.pem"), "utf8");
@@ -1722,58 +1737,85 @@ async function issueDocumentSigner(csrPem) {
   }
 }
 
-// Create the mDL signing key in the wallet, certify it with the test IACA, and
-// register the IACA as the trust anchor. The private key stays in the wallet.
+async function provisionDemoSigningKey({ commonName, purpose, anchorPurpose, extensions, days }) {
+  const headers = {
+    accept: "application/json",
+    "Content-Type": "application/json",
+    "Authorization": "Bearer " + token.token,
+  };
+  if (API_KEY) {
+    headers["X-API-KEY"] = API_KEY;
+  }
+  const postApi = async (route, body) => {
+    const response = await fetch(`${API_BASE_URL}${route}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      throw new Error(`POST ${route} failed with ${response.status}: ${await response.text()}`);
+    }
+    return response.json();
+  };
+
+  const { multikey } = await postApi("/wallet/keys", { alg: "p256" });
+  const { csr } = await postApi("/x509/csr", {
+    multikey,
+    subject: {
+      common_name: commonName,
+      organization: "ACA-Py OID4VC Demo",
+      country: "CA",
+    },
+  });
+  const certificate = await issueDemoCertificate(csr, extensions, days);
+  await postApi("/x509/certificates", {
+    chain: certificate + iaca_certificate_pem,
+    purpose,
+  });
+  await postApi("/x509/trust-anchors", {
+    certificate_pem: iaca_certificate_pem,
+    purpose: anchorPurpose,
+  });
+  logger.info(`Provisioned ${purpose} signing key: ${multikey}`);
+  return multikey;
+}
+
 let mdocMultikey = null;
 async function initializeMdocSigningKey() {
   try {
-    const commonHeaders = {
-      accept: "application/json",
-      "Content-Type": "application/json",
-      "Authorization": "Bearer " + token.token,
-    }
-    const postApi = async (route, body) => {
-      const url = `${API_BASE_URL}${route}`;
-      logger.info(`Posting to: ${url}`);
-      const response = await fetch(url, {
-        method: "POST",
-        headers: commonHeaders,
-        body: JSON.stringify(body),
-      });
-      const text = await response.text();
-      if (!response.ok) {
-        throw new Error(`POST ${route} failed with ${response.status}: ${text}`);
-      }
-      return JSON.parse(text);
-    };
-
-    const { multikey } = await postApi("/wallet/keys", { alg: "p256" });
-    logger.info(`Created mDOC signing key: ${multikey}`);
-
-    const { csr } = await postApi("/x509/csr", {
-      multikey,
-      subject: {
-        common_name: "ACA-Py OID4VC Demo Document Signer (TEST ONLY)",
-        organization: "ACA-Py OID4VC Demo",
-        country: "CA",
-      },
-    });
-    const documentSigner = await issueDocumentSigner(csr);
-    await postApi("/x509/certificates", {
-      chain: documentSigner + iaca_certificate_pem,
+    mdocMultikey = await provisionDemoSigningKey({
+      commonName: "ACA-Py OID4VC Demo Document Signer (TEST ONLY)",
       purpose: "mdoc_ds",
+      anchorPurpose: "iaca",
+      extensions: [
+        "extendedKeyUsage = critical, 1.0.18013.5.1.2",
+        "issuerAltName = URI:https://issuer.example.com",
+        "crlDistributionPoints = URI:https://issuer.example.com/crl",
+      ],
+      days: 365,
     });
-    logger.info("Imported the mDOC document signer certificate");
-
-    // Register the IACA root (not the document signer) as the trust anchor
-    await postApi("/x509/trust-anchors", {
-      certificate_pem: iaca_certificate_pem,
-      purpose: "iaca",
-    });
-    logger.info("Registered the mDOC trust anchor");
-    mdocMultikey = multikey;
   } catch (err) {
-    logger.error("mDOC signing key initialization failed:", err?.response?.data || err.message);
+    logger.error(`mDOC signing key initialization failed: ${err.message}`);
+  }
+}
+
+let sdJwtMultikey = null;
+function sdJwtIssuerId() {
+  return new URL(`/tenant/${WALLET_ID}`, ISSUER_NGROK_URL).href;
+}
+
+async function initializeSdJwtSigningKey() {
+  try {
+    sdJwtMultikey = await provisionDemoSigningKey({
+      commonName: "ACA-Py OID4VC Demo SD-JWT Signer (TEST ONLY)",
+      purpose: "sd_jwt_vc_issuer",
+      anchorPurpose: "sd_jwt_vc_ca",
+      extensions: [`subjectAltName = URI:${sdJwtIssuerId()}`],
+      // SD-JWT credentials are valid for one year from issuance, not startup.
+      days: 730,
+    });
+  } catch (err) {
+    logger.error(`SD-JWT signing key initialization failed: ${err.message}`);
   }
 }
 
@@ -1786,6 +1828,7 @@ if (AUTH_SERVER === "reference") {
 await initializeIssuerMetadata();
 await initializeSigningDid();
 await initializeMdocSigningKey();
+await initializeSdJwtSigningKey();
 
 
 // Credential Info route
@@ -1833,8 +1876,8 @@ app.post("/update-status", async (req, res, next) => {
     let defId = "";
     if (credType === "jwt") {
       defId = jwtStatusListID;
-    } else if (credType === "sdjwt") {
-      defId = sdJwtStatusListID;
+    } else if (Object.hasOwn(sdJwtVariants, credType)) {
+      defId = sdJwtVariants[credType].statusListID;
     } else {
       return res.status(400).send("Invalid credential type for status update.");
     }
@@ -1879,7 +1922,9 @@ app.get("/issue", (req, res) => {
 });
 app.get("/issue/select", (req, res) => {
   console.log(req.query);
-  res.render(`issue/${req.query["credential-type"]}`, {"page": "register", "registrationId": uuidv4(), "lastRefreshId": lastSdJwtRefreshId});
+  const credType = req.query["credential-type"];
+  const sdJwtVariant = Object.hasOwn(sdJwtVariants, credType) ? sdJwtVariants[credType] : undefined;
+  res.render(`issue/${sdJwtVariant ? "sdjwt" : credType}`, {"page": "register", "registrationId": uuidv4(), "lastRefreshId": sdJwtVariant?.lastRefreshId ?? ""});
 });
 
 app.post("/issue", (req, res, next) => {
@@ -1891,6 +1936,7 @@ app.post("/issue", (req, res, next) => {
         issue_jwt_credential(req, res).catch(next);
         break;
       case "sdjwt":
+      case "sdjwt-multikey":
         issue_sdjwt_credential(req, res).catch(next);
         break;
       case "mdoc":

@@ -22,6 +22,15 @@ Wallets reach the issuer and the auth server through that one URL. The `proxy` s
 
 On startup, the demo app creates a new issuer wallet. With the reference auth server, it names the matching tenant `demo-<wallet-id>` so a restart can provision a new tenant without clearing the database.
 
+The demo offers SD-JWT in two signer variants, as separate supported credentials sharing the `ExampleIDCard` type:
+
+| Issue page option | Configuration ID | Credential and status-list JWTs |
+|---|---|---|
+| SD-JWT VC (DID) | `IDCard` | Signed by the issuer's `did:jwk`, identified by a `kid` header |
+| SD-JWT VC (multikey, x5c) | `IDCardMultikey` | Signed by a P-256 wallet key, with its certificate in an `x5c` header |
+
+Wallets that verify the multikey variant must trust the built-in test CA (`iaca_certificate_pem` in [`frontend/index.js`](frontend/index.js)). JWT VC is signed only by the DID, and mDOC only by a multikey. Both demo variants pin the B2 status-list plugin for certificate-backed signing; rebuild the issuer with `./demo.sh up --build` when switching from an older demo build.
+
 ### Demo Functionality
 
 * Issue credentials via OpendID4VCI 1.0 - JWT, SD-JWT and mDOC
@@ -44,9 +53,9 @@ When a credential is refreshed it is updated and made available to the /credenti
 
 To refresh an SD-JWT credential from the demo:
 
-1. On the Issue page, choose SD-JWT and tick **Refresh Credential**.
-2. Check the **Refresh ID** (required). It is pre-filled with the Refresh ID of the last SD-JWT
-   credential the demo offered since the demo app started; the issuance output shows it as
+1. On the Issue page, choose either SD-JWT option and tick **Refresh Credential**.
+2. Check the **Refresh ID** (required). It is pre-filled with the Refresh ID of the last credential
+   of that SD-JWT option the demo offered since the demo app started; the issuance output shows it as
    `refresh_id`.
 3. Change the credential data if needed and submit. The page confirms the refresh, or shows why it
    failed.
