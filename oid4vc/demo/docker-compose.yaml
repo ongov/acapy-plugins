@@ -9,6 +9,8 @@ services:
     build:
       dockerfile: docker/Dockerfile
       context: ../
+      args:
+        STATUS_LIST_SOURCE: https://github.com/ongov/acapy-plugins.git#integration:status_list/status_list/
     ports:
       - "3000:3000"
       - "3001:3001"
