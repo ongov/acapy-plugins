@@ -30,7 +30,13 @@ from .config import (
 from .cwt import cwt_sign
 from .error import StatusListError, StatusListSignerUnavailableError
 from .jwt import jwt_sign
-from .models import StatusListCred, StatusListDef, StatusListReg, StatusListShard
+from .models import (
+    SD_JWT_VC_ISSUER,
+    StatusListCred,
+    StatusListDef,
+    StatusListReg,
+    StatusListShard,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -562,9 +568,8 @@ async def sign_status_list(
     if definition.signing_multikey:
         purpose = definition.certificate_purpose
         if purpose is None:
-            raise StatusListError(
-                "certificate_purpose is required with signing_multikey."
-            )
+            # Older definitions used this purpose without storing it.
+            purpose = SD_JWT_VC_ISSUER
         key = {
             "verkey": multikey_to_verkey(definition.signing_multikey),
             "x5c": await _issuer_x5c(
