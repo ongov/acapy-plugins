@@ -40,10 +40,12 @@ async def _get_oid4vp_verification_params(
     nonce = presentation_record.nonce
     config = Config.from_settings(profile.settings)
 
-    async with profile.session() as session:
-        jwk = await retrieve_or_create_did_jwk(session)
-
-    client_id = jwk.did
+    # The SessionTranscript must use the client_id the signed request object sent
+    # (x509_san_dns:... when an X.509 identity is registered), not the did:jwk.
+    client_id = presentation_record.client_id
+    if not client_id:
+        async with profile.session() as session:
+            client_id = (await retrieve_or_create_did_jwk(session)).did
 
     wallet_id = (
         profile.settings.get("wallet.id")
@@ -51,9 +53,10 @@ async def _get_oid4vp_verification_params(
         else None
     )
     subpath = f"/tenant/{wallet_id}" if wallet_id else ""
+    # Same base as the request object's response_uri (public_routes/verification.py).
+    oid4vp_base = config.oid4vp_endpoint or config.endpoint
     response_uri = (
-        f"{config.endpoint}{subpath}/oid4vp/response/"
-        f"{presentation_record.presentation_id}"
+        f"{oid4vp_base}{subpath}/oid4vp/response/{presentation_record.presentation_id}"
     )
 
     return nonce, client_id, response_uri
